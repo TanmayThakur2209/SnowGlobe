@@ -234,7 +234,7 @@ Resources:
               SSEAlgorithm: AES256
       CorsConfiguration:
         CorsRules:
-          - AllowedOrigins: [!GetAtt GuestApi.ApiEndpoint, 'http://127.0.0.1:5173', 'http://127.0.0.1:8001']
+          - AllowedOrigins: [!GetAtt GuestApi.ApiEndpoint, 'https://snowglobereality.vercel.app', 'http://127.0.0.1:5173', 'http://127.0.0.1:8001']
             AllowedMethods: [GET, HEAD, POST, PUT]
             AllowedHeaders: ['content-type', 'range', 'if-none-match']
             MaxAge: 300
@@ -252,6 +252,10 @@ Resources:
       UserPoolName: !Sub '${AWS::StackName}-organizers'
       UsernameAttributes: [email]
       AutoVerifiedAttributes: [email]
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: 'Your SnowGlobe verification code'
+        EmailMessage: 'Welcome to SnowGlobe! Your verification code is {####}. Enter it on the SnowGlobe sign-up page to confirm your email address.'
       Policies:
         PasswordPolicy:
           MinimumLength: 12
@@ -436,7 +440,7 @@ Resources:
         - Version: '2012-10-17'
           Statement:
             - Effect: Allow
-              Action: [dynamodb:TransactWriteItems, dynamodb:GetItem]
+              Action: [dynamodb:TransactWriteItems, dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
               Resource: !GetAtt Sessions.Arn
       Events:
         UploadDelivery:

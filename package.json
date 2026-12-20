@@ -1,0 +1,10 @@
+{
+  "name": "snowglobe",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix web run dev",
+    "dev:cloud": "npm --prefix web run dev -- --mode cloud --port 5174",
+    "build": "npm --prefix web run build",
+    "typecheck": "npm --prefix web run typecheck"
+  }
+}

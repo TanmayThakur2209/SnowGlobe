@@ -48,7 +48,7 @@ The app uses backend/data for local SQLite and isolated memory directories. No c
 
 ## Follow a reconstruction
 
-Open the memory through My Memories → Manage & share. Expand **Up next** to see all eight stages. The organizer terminal prints an update every five seconds. Percentages measure the current operation only. Camera registration can finish with fewer poses than selected views.
+Open the memory through My Memories â†’ Manage & share. Expand **Up next** to see all eight stages. The organizer terminal prints an update every five seconds. Percentages measure the current operation only. Camera registration can finish with fewer poses than selected views.
 
 Windows uses pywinpty to read Brush's terminal bar. Training time remaining uses recent measured steps after at least three samples spanning four seconds. It excludes export and disappears after 12 seconds without new samples. If the tool reports no counters, the panel keeps showing elapsed time and the current operation. Restart the organizer after upgrading, once any existing job finishes.
 
@@ -121,7 +121,7 @@ py -3.12 -m venv .venv
 Start-Process .\runs\madrid\preview.html
 ```
 
-The demo fetches the first 128 MB of the original from Wikimedia, checks its hash, samples 62–79 seconds at 3 fps and uses CPU PyCOLMAP. The cache is a partial video. Keep the supplied example if the source changes. For a rerun use a fresh output name. The output can vary slightly between runs.
+The demo fetches the first 128 MB of the original from Wikimedia, checks its hash, samples 62â€“79 seconds at 3 fps and uses CPU PyCOLMAP. The cache is a partial video. Keep the supplied example if the source changes. For a rerun use a fresh output name. The output can vary slightly between runs.
 
 ## Test other licensed footage
 
@@ -135,3 +135,7 @@ Sync estimates each recording's start against the first track using up to 60 sec
 ### Preview cloud sign-in on Windows
 
 From the repository root, run `npm.cmd --prefix web run dev -- --mode cloud --port 5174` and open `http://127.0.0.1:5174/signin`. This preview uses the deployed Cognito configuration and proxies API requests to the cloud; use the deployed HTTPS site for S3 uploads. Normal `npm.cmd --prefix web run dev` keeps the original local backend workflow.
+
+## Vercel deployment
+
+The public frontend is deployed at https://snowglobereality.vercel.app. Vercel serves the Vite frontend and routes `/api/*` to the SnowGlobe API Gateway in ap-south-1. Uploads remain in private S3. Vercel Git integration is connected to the repository main branch. The Hobby tier is free for personal, non-commercial projects, subject to its usage limits. `.com` domains require separate registration.

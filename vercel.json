@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "buildCommand": "npm run build --prefix web -- --mode cloud",
+  "outputDirectory": "web/dist",
+  "installCommand": "npm ci --prefix web",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://45nnoqo8t0.execute-api.ap-south-1.amazonaws.com/api/:path*"
+    },
+    { "source": "/signin", "destination": "/index.html" },
+    { "source": "/signup", "destination": "/index.html" },
+    { "source": "/viewer", "destination": "/index.html" }
+  ]
+}
