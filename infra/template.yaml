@@ -56,9 +56,9 @@ Resources:
           TABLE: !Ref Sessions
           QUEUE: !Ref CloudDeliveries
           GUEST_ORIGIN: !GetAtt GuestApi.ApiEndpoint
-          USER_POOL_ID: !Ref OrganizerPool
-          USER_POOL_CLIENT: !Ref OrganizerClient
-          AUTH_DOMAIN: !Sub 'https://${OrganizerDomain}.auth.${AWS::Region}.amazoncognito.com'
+          USER_POOL_ID: !Ref FreshOrganizerPool
+          USER_POOL_CLIENT: !Ref FreshOrganizerClient
+          AUTH_DOMAIN: !Sub 'https://${FreshOrganizerDomain}.auth.${AWS::Region}.amazoncognito.com'
           BATCH_QUEUE: !If [GpuEnabled, !Ref ReconstructionQueue, '']
           BATCH_JOB_DEFINITION: !If [GpuEnabled, !Ref ReconstructionJobDefinition, '']
       Policies:
@@ -113,8 +113,8 @@ Resources:
       AuthorizerType: JWT
       IdentitySource: ['$request.header.Authorization']
       JwtConfiguration:
-        Issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${OrganizerPool}'
-        Audience: [!Ref OrganizerClient]
+        Issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${FreshOrganizerPool}'
+        Audience: [!Ref FreshOrganizerClient]
   OrganizerInvoke:
     Type: AWS::Lambda::Permission
     Properties:
@@ -246,16 +246,12 @@ Resources:
             ExpirationInDays: 7
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
-  OrganizerPool:
+  FreshOrganizerPool:
     Type: AWS::Cognito::UserPool
     Properties:
       UserPoolName: !Sub '${AWS::StackName}-organizers'
-      UsernameAttributes: [email]
-      AutoVerifiedAttributes: [email]
-      VerificationMessageTemplate:
-        DefaultEmailOption: CONFIRM_WITH_CODE
-        EmailSubject: 'Your SnowGlobe verification code'
-        EmailMessage: 'Welcome to SnowGlobe! Your verification code is {####}. Enter it on the SnowGlobe sign-up page to confirm your email address.'
+      LambdaConfig:
+        PreSignUp: !GetAtt AutoConfirm.Arn
       Policies:
         PasswordPolicy:
           MinimumLength: 12
@@ -265,22 +261,38 @@ Resources:
           RequireSymbols: true
       AccountRecoverySetting:
         RecoveryMechanisms:
-          - Name: verified_email
+          - Name: admin_only
             Priority: 1
-  OrganizerDomain:
+  AutoConfirm:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      InlineCode: |
+        def handler(event, context):
+            event['response']['autoConfirmUser'] = True
+            return event
+  AllowAutoConfirm:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AutoConfirm
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt FreshOrganizerPool.Arn
+  FreshOrganizerDomain:
     Type: AWS::Cognito::UserPoolDomain
     Properties:
-      Domain: !Sub '${AWS::StackName}-${AWS::AccountId}'
-      UserPoolId: !Ref OrganizerPool
-  OrganizerClient:
+      Domain: !Sub '${AWS::StackName}-fresh-${AWS::AccountId}'
+      UserPoolId: !Ref FreshOrganizerPool
+  FreshOrganizerClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
-      UserPoolId: !Ref OrganizerPool
+      UserPoolId: !Ref FreshOrganizerPool
       GenerateSecret: false
       ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
       AllowedOAuthFlowsUserPoolClient: true
       AllowedOAuthFlows: [code]
-      AllowedOAuthScopes: [openid, email, profile]
+      AllowedOAuthScopes: [openid, profile]
       SupportedIdentityProviders: [COGNITO]
       CallbackURLs: [!Sub '${GuestApi.ApiEndpoint}/']
       LogoutURLs: [!Sub '${GuestApi.ApiEndpoint}/']
@@ -509,10 +521,10 @@ Outputs:
     Value: !Ref WorkerPolicy
   ReconstructionRepository:
     Value: !GetAtt ReconstructionImage.RepositoryUri
-  OrganizerPoolId:
-    Value: !Ref OrganizerPool
-  OrganizerClientId:
-    Value: !Ref OrganizerClient
+  FreshOrganizerPoolId:
+    Value: !Ref FreshOrganizerPool
+  FreshOrganizerClientId:
+    Value: !Ref FreshOrganizerClient
   BatchQueue:
     Condition: GpuEnabled
     Value: !Ref ReconstructionQueue
