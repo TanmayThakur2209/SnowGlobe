@@ -1,0 +1,516 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: SnowGlobe guest portal, cloud organizer API and optional scale-to-zero AWS Batch GPU pipeline
+Parameters:
+  EnableGpuJobs:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Keep false until the selected Region grants at least 4 On-Demand G/VT vCPUs and GPU job spend is approved; 2xlarge requires 8.
+  BatchVpcId:
+    Type: String
+    Default: vpc-00000000
+    Description: Default VPC ID used only when EnableGpuJobs is true.
+  BatchSubnetIds:
+    Type: String
+    Default: subnet-00000000
+    Description: Comma-separated public subnet IDs with an internet gateway route; no NAT Gateway is needed.
+  BatchInstanceType:
+    Type: String
+    Default: g4dn.xlarge
+    AllowedValues: [g4dn.xlarge, g4dn.2xlarge]
+    Description: xlarge is the measured-workload starting point; use 2xlarge only if runtime memory/CPU profiling requires it.
+Conditions:
+  GpuEnabled: !Equals [!Ref EnableGpuJobs, 'true']
+  LargeGpu: !Equals [!Ref BatchInstanceType, g4dn.2xlarge]
+Resources:
+  GuestApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub '${AWS::StackName}-guest'
+      ProtocolType: HTTP
+  Endpoint:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref GuestApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Guest.Arn
+      PayloadFormatVersion: '2.0'
+  GuestRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref GuestApi
+      RouteKey: $default
+      Target: !Join ['/', [integrations, !Ref Endpoint]]
+  Organizer:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: organizer.handler
+      CodeUri: .
+      MemorySize: 512
+      Timeout: 25
+      Environment:
+        Variables:
+          BUCKET: !Ref Media
+          TABLE: !Ref Sessions
+          QUEUE: !Ref CloudDeliveries
+          GUEST_ORIGIN: !GetAtt GuestApi.ApiEndpoint
+          USER_POOL_ID: !Ref OrganizerPool
+          USER_POOL_CLIENT: !Ref OrganizerClient
+          AUTH_DOMAIN: !Sub 'https://${OrganizerDomain}.auth.${AWS::Region}.amazoncognito.com'
+          BATCH_QUEUE: !If [GpuEnabled, !Ref ReconstructionQueue, '']
+          BATCH_JOB_DEFINITION: !If [GpuEnabled, !Ref ReconstructionJobDefinition, '']
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem, dynamodb:Query, dynamodb:Scan]
+              Resource: [!GetAtt Sessions.Arn, !Sub '${Sessions.Arn}/index/*']
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+              Resource: !Sub '${Media.Arn}/snow/*'
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt Media.Arn
+              Condition:
+                StringLike: {s3:prefix: 'snow/*'}
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt CloudDeliveries.Arn
+            - !If
+              - GpuEnabled
+              - Effect: Allow
+                Action: [batch:SubmitJob, batch:DescribeJobs, batch:TerminateJob]
+                Resource: '*'
+              - !Ref AWS::NoValue
+  OrganizerIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref GuestApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt Organizer.Arn
+      PayloadFormatVersion: '2.0'
+  OrganizerConfigRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref GuestApi
+      RouteKey: 'GET /api/org/config'
+      Target: !Join ['/', [integrations, !Ref OrganizerIntegration]]
+  OrganizerRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref GuestApi
+      RouteKey: 'ANY /api/org/{proxy+}'
+      Target: !Join ['/', [integrations, !Ref OrganizerIntegration]]
+      AuthorizationType: JWT
+      AuthorizerId: !Ref OrganizerAuthorizer
+  OrganizerAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref GuestApi
+      Name: SnowGlobeOrganizerJwt
+      AuthorizerType: JWT
+      IdentitySource: ['$request.header.Authorization']
+      JwtConfiguration:
+        Issuer: !Sub 'https://cognito-idp.${AWS::Region}.amazonaws.com/${OrganizerPool}'
+        Audience: [!Ref OrganizerClient]
+  OrganizerInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Organizer
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${GuestApi}/*'
+  GuestStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: GuestRoute
+    Properties:
+      ApiId: !Ref GuestApi
+      AutoDeploy: true
+      StageName: $default
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 5
+        ThrottlingBurstLimit: 30
+  AllowInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Guest
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${GuestApi}/*'
+  Sessions:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: pk, AttributeType: S}
+        - {AttributeName: owner, AttributeType: S}
+      KeySchema: [{AttributeName: pk, KeyType: HASH}]
+      GlobalSecondaryIndexes:
+        - IndexName: OwnerIndex
+          KeySchema:
+            - {AttributeName: owner, KeyType: HASH}
+            - {AttributeName: pk, KeyType: RANGE}
+          Projection: {ProjectionType: ALL}
+      TimeToLiveSpecification: {AttributeName: expires, Enabled: true}
+  Failed:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 604800
+  Deliveries:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 300
+      MessageRetentionPeriod: 604800
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt Failed.Arn
+        maxReceiveCount: 24
+  CloudFailed:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 604800
+  CloudDeliveries:
+    Type: AWS::SQS::Queue
+    Properties:
+      SqsManagedSseEnabled: true
+      VisibilityTimeout: 180
+      MessageRetentionPeriod: 604800
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt CloudFailed.Arn
+        maxReceiveCount: 5
+  Guest:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: guest.handler
+      CodeUri: ../.aws-sam/guest/
+      MemorySize: 512
+      Timeout: 15
+      Environment:
+        Variables:
+          BUCKET: !Ref Media
+          TABLE: !Ref Sessions
+          QUEUE: !Ref Deliveries
+          CLOUD_QUEUE: !Ref CloudDeliveries
+          ORGANIZER_API: !Ref GuestApi
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: [s3:GetObject]
+              Resource: !Sub '${Media.Arn}/snow/*'
+            - Effect: Allow
+              Action: [s3:PutObject]
+              Resource: !Sub '${Media.Arn}/snow/*/incoming/*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt Sessions.Arn
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: [!GetAtt Deliveries.Arn, !GetAtt CloudDeliveries.Arn]
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Guest}'
+      RetentionInDays: 7
+  Media:
+    Type: AWS::S3::Bucket
+    Properties:
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins: [!GetAtt GuestApi.ApiEndpoint, 'http://127.0.0.1:5173', 'http://127.0.0.1:8001']
+            AllowedMethods: [GET, HEAD, POST, PUT]
+            AllowedHeaders: ['content-type', 'range', 'if-none-match']
+            MaxAge: 300
+      LifecycleConfiguration:
+        Rules:
+          - Id: DemoRetention
+            Prefix: snow/
+            Status: Enabled
+            ExpirationInDays: 7
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+  OrganizerPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub '${AWS::StackName}-organizers'
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+  OrganizerDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      Domain: !Sub '${AWS::StackName}-${AWS::AccountId}'
+      UserPoolId: !Ref OrganizerPool
+  OrganizerClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref OrganizerPool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email, profile]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: [!Sub '${GuestApi.ApiEndpoint}/']
+      LogoutURLs: [!Sub '${GuestApi.ApiEndpoint}/']
+      PreventUserExistenceErrors: ENABLED
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 1
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+  ReconstructionImage:
+    Type: AWS::ECR::Repository
+    Properties:
+      ImageScanningConfiguration: {ScanOnPush: true}
+      ImageTagMutability: MUTABLE
+      EmptyOnDelete: true
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"Keep latest three images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":3},"action":{"type":"expire"}}]}'
+  BatchSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: GpuEnabled
+    Properties:
+      GroupDescription: SnowGlobe Batch outbound access for ECR and private S3
+      VpcId: !Ref BatchVpcId
+      SecurityGroupEgress:
+        - IpProtocol: '-1'
+          CidrIp: 0.0.0.0/0
+  BatchServiceRole:
+    Type: AWS::IAM::Role
+    Condition: GpuEnabled
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: batch.amazonaws.com}, Action: sts:AssumeRole}]
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSBatchServiceRole']
+  BatchInstanceRole:
+    Type: AWS::IAM::Role
+    Condition: GpuEnabled
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: sts:AssumeRole}]
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role'
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly'
+  BatchInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: GpuEnabled
+    Properties:
+      Roles: [!Ref BatchInstanceRole]
+  BatchLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Condition: GpuEnabled
+    Properties:
+      LaunchTemplateData:
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: 64
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+        MetadataOptions:
+          HttpEndpoint: enabled
+          HttpTokens: required
+  ReconstructionJobRole:
+    Type: AWS::IAM::Role
+    Condition: GpuEnabled
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: ecs-tasks.amazonaws.com}, Action: sts:AssumeRole}]
+      Policies:
+        - PolicyName: SnowGlobeReconstructionData
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub '${Media.Arn}/snow/*'
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+                Resource: !GetAtt Sessions.Arn
+                Condition:
+                  ForAllValues:StringLike:
+                    dynamodb:LeadingKeys: ['memory#*', '*#add', '*#view']
+  ReconstructionCompute:
+    Type: AWS::Batch::ComputeEnvironment
+    Condition: GpuEnabled
+    Properties:
+      Type: MANAGED
+      State: ENABLED
+      ComputeEnvironmentName: !Sub '${AWS::StackName}-gpu'
+      ServiceRole: !GetAtt BatchServiceRole.Arn
+      ComputeResources:
+        Type: EC2
+        AllocationStrategy: BEST_FIT
+        MinvCpus: 0
+        DesiredvCpus: 0
+        MaxvCpus: !If [LargeGpu, 8, 4]
+        InstanceTypes: [!Ref BatchInstanceType]
+        Subnets: !Split [',', !Ref BatchSubnetIds]
+        SecurityGroupIds: [!Ref BatchSecurityGroup]
+        InstanceRole: !GetAtt BatchInstanceProfile.Arn
+        Ec2Configuration: [{ImageType: ECS_AL2023_NVIDIA}]
+        LaunchTemplate:
+          LaunchTemplateId: !Ref BatchLaunchTemplate
+          Version: !GetAtt BatchLaunchTemplate.LatestVersionNumber
+        Tags: {Project: SnowGlobe, Purpose: EphemeralReconstruction}
+  ReconstructionQueue:
+    Type: AWS::Batch::JobQueue
+    Condition: GpuEnabled
+    Properties:
+      JobQueueName: !Sub '${AWS::StackName}-gpu'
+      State: ENABLED
+      Priority: 1
+      ComputeEnvironmentOrder: [{Order: 1, ComputeEnvironment: !Ref ReconstructionCompute}]
+  ReconstructionJobDefinition:
+    Type: AWS::Batch::JobDefinition
+    Condition: GpuEnabled
+    Properties:
+      JobDefinitionName: !Sub '${AWS::StackName}-reconstruct'
+      Type: container
+      PlatformCapabilities: [EC2]
+      Timeout: {AttemptDurationSeconds: 3600}
+      RetryStrategy: {Attempts: 1}
+      ContainerProperties:
+        Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${ReconstructionImage}:latest'
+        JobRoleArn: !GetAtt ReconstructionJobRole.Arn
+        ResourceRequirements:
+          - {Type: VCPU, Value: !If [LargeGpu, '8', '4']}
+          - {Type: MEMORY, Value: !If [LargeGpu, '26000', '12000']}
+          - {Type: GPU, Value: '1'}
+        Environment:
+          - {Name: TABLE, Value: !Ref Sessions}
+          - {Name: BUCKET, Value: !Ref Media}
+          - {Name: SNOWGLOBE_BUCKET, Value: !Ref Media}
+          - {Name: AWS_REGION, Value: !Ref AWS::Region}
+          - {Name: AWS_DEFAULT_REGION, Value: !Ref AWS::Region}
+          - {Name: WGPU_BACKEND, Value: vulkan}
+          - {Name: NVIDIA_DRIVER_CAPABILITIES, Value: 'compute,utility,graphics'}
+        ReadonlyRootFilesystem: false
+        Privileged: false
+        User: '1000'
+  Intake:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: intake.handler
+      CodeUri: .
+      MemorySize: 256
+      Timeout: 30
+      Environment:
+        Variables: {TABLE: !Ref Sessions}
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: [dynamodb:TransactWriteItems, dynamodb:GetItem]
+              Resource: !GetAtt Sessions.Arn
+      Events:
+        UploadDelivery:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt CloudDeliveries.Arn
+            BatchSize: 5
+            FunctionResponseTypes: [ReportBatchItemFailures]
+  OrganizerLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Organizer}'
+      RetentionInDays: 7
+  IntakeLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${Intake}'
+      RetentionInDays: 7
+  RequireTLS:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Media
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt Media.Arn, !Sub '${Media.Arn}/*']
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+  WorkerPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:DeleteItem]
+            Resource: !GetAtt Sessions.Arn
+          - Effect: Allow
+            Action: [sqs:ReceiveMessage, sqs:DeleteMessage]
+            Resource: !GetAtt Deliveries.Arn
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt Media.Arn
+            Condition:
+              StringLike:
+                s3:prefix: 'snow/*'
+          - Effect: Allow
+            Action: [s3:GetObject, s3:PutObject, s3:DeleteObject, s3:AbortMultipartUpload]
+            Resource: !Sub '${Media.Arn}/snow/*'
+Outputs:
+  GuestOrigin:
+    Value: !GetAtt GuestApi.ApiEndpoint
+  Table:
+    Value: !Ref Sessions
+  Queue:
+    Value: !Ref Deliveries
+  CloudQueue:
+    Value: !Ref CloudDeliveries
+  Bucket:
+    Value: !Ref Media
+  WorkerPolicyArn:
+    Value: !Ref WorkerPolicy
+  ReconstructionRepository:
+    Value: !GetAtt ReconstructionImage.RepositoryUri
+  OrganizerPoolId:
+    Value: !Ref OrganizerPool
+  OrganizerClientId:
+    Value: !Ref OrganizerClient
+  BatchQueue:
+    Condition: GpuEnabled
+    Value: !Ref ReconstructionQueue
+  EcrRepositoryUri:
+    Value: !GetAtt ReconstructionImage.RepositoryUri

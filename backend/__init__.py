@@ -1,0 +1,1 @@
+"""SnowGlobe local reconstruction service."""
