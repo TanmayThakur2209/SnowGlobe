@@ -20,9 +20,6 @@ type Heat = Summary & {
   advice?: { position: number[]; target: number[]; text: string };
 };
 type Path = { frames: Frame[]; items: Input[]; coverage?: Heat };
-const loadMadrid = Object.values(
-  import.meta.glob<{ frames: Frame[] }>("../../madrid-cameras.json"),
-).at(0);
 const pose = (f: Frame) => {
   const p = new T.Vector3(),
     q = new T.Quaternion();
@@ -431,9 +428,7 @@ export default function Viewer() {
     [original, compare] = useState(false),
     [msg, set] = useState(mid ? "Opening memory…" : ""),
     [count, loaded] = useState(0),
-    [madrid, useMadrid] = useState(false),
-    [title, name] = useState("Local scene"),
-    [credit, credits] = useState(false);
+    [title, name] = useState("Local scene");
   const item = path.items.find((i) => i.id === source),
     c = path.coverage;
   const times = path.frames
@@ -490,32 +485,7 @@ export default function Viewer() {
   }
   async function manual(f?: File) {
     if (!f || msg.startsWith("Decoding")) return;
-    const frames =
-      madrid && loadMadrid
-        ? (await loadMadrid()).frames.map((v, i) => ({
-            ...v,
-            time: i / 3,
-            source: "madrid",
-          }))
-        : [];
-    credits(madrid);
-    await open(
-      f,
-      {
-        frames,
-        items: madrid
-          ? [
-              {
-                id: "madrid",
-                name: "Madrid",
-                kind: "video",
-                author: "POPtravel",
-              },
-            ]
-          : [],
-      },
-      f.name,
-    );
+    await open(f, { frames: [], items: [] }, f.name);
   }
   useEffect(() => {
     try {
@@ -546,7 +516,6 @@ export default function Viewer() {
           ? await get(d.url, true).catch(() => get(url(mid, "/scene")))
           : await get(url(mid, "/scene"));
         if (active) {
-          credits(!!meta.credits);
           await open(blob, p, meta.name);
         }
       })().catch((e) => set(String(e)));
@@ -676,16 +645,6 @@ export default function Viewer() {
             )
           ) : (
             <>
-              {loadMadrid && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={madrid}
-                    onChange={(e) => useMadrid(e.target.checked)}
-                  />{" "}
-                  Use supplied Madrid camera path
-                </label>
-              )}
               <label className="gold">
                 Choose or drop a trained PLY
                 <input
@@ -814,20 +773,7 @@ export default function Viewer() {
           <small>
             {count.toLocaleString()} Gaussians · Static 3D{" "}
             {free ? "· Drag to orbit, pinch to zoom" : ""}{" "}
-            {credit && (
-              <>
-                {" "}
-                ·{" "}
-                <a href="https://commons.wikimedia.org/wiki/File:Walking_in_MADRID_-_Spain_-_Christmas_Lights_-_4K_60fps_(UHD).webm">
-                  POPtravel
-                </a>{" "}
-                ·{" "}
-                <a href="https://creativecommons.org/licenses/by/3.0/">
-                  CC BY 3.0
-                </a>{" "}
-                · resized & reconstructed
-              </>
-            )}
+
           </small>
         </section>
       )}

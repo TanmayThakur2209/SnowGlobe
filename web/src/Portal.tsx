@@ -425,10 +425,6 @@ export default function Portal() {
   useEffect(() => {
     if (auto && m?.status === "completed") location.assign(watch(m.id));
   }, [auto, m?.status]);
-  const demo =
-    list.find(
-      (i) => i.credits && i.metrics.registered && i.items.length === 1,
-    ) || list.find((i) => i.credits && i.metrics.registered);
   const nav = (
     <header>
       <a className="brand" href="/">
@@ -446,7 +442,7 @@ export default function Portal() {
   if (!role && !edit && !params.has("library") && !params.has("create"))
     return (
       <Suspense fallback={nav}>
-        <Home nav={nav} demo={demo} cloud={hosted} />
+        <Home nav={nav} cloud={hosted} />
       </Suspense>
     );
   return (

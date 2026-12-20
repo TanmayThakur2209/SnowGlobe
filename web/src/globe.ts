@@ -1,8 +1,6 @@
 import * as T from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { PLYLoader } from "three/addons/loaders/PLYLoader.js";
-import { url, api } from "./api";
-export function mount(canvas: HTMLCanvasElement, id?: string) {
+export function mount(canvas: HTMLCanvasElement) {
   const r = new T.WebGLRenderer({ canvas, antialias: true, alpha: true }),
     scene = new T.Scene(),
     camera = new T.PerspectiveCamera(32, 1, 0.05, 20);
@@ -127,83 +125,6 @@ export function mount(canvas: HTMLCanvasElement, id?: string) {
     }),
   );
   group.add(flakes);
-  let alive = true;
-  if (id)
-    void (async () => {
-      const [path, response] = await Promise.all([
-        api<{ frames: { cameraToWorld: number[] }[] }>(url(id, "/cameras")),
-        fetch(url(id, "/scene"), { headers: { Range: "bytes=0-2097151" } }),
-      ]);
-      if (
-        !response.ok ||
-        !alive ||
-        Number(response.headers.get("content-length")) > 12000000
-      )
-        return;
-      const loader = new PLYLoader();
-      loader.setCustomPropertyNameMapping({
-        dc: ["f_dc_0", "f_dc_1", "f_dc_2"],
-      });
-      const raw = await response.arrayBuffer();
-      // Brush binary PLY has one fixed-width float record per vertex.
-      // Limit the miniature to complete records inside the byte range.
-      const prefix = new TextDecoder().decode(raw.slice(0, 65536));
-      const end = prefix.indexOf("end_header\n") + 11;
-      if (end < 11) return;
-      const fields = prefix.slice(0, end).match(/property float /g)?.length;
-      if (!fields) return;
-      const n = Math.floor((raw.byteLength - end) / (fields * 4));
-      const head = new TextEncoder().encode(
-        prefix
-          .slice(0, end)
-          .replace(/element vertex \d+/, "element vertex " + n),
-      );
-      const model = loader.parse(
-        await new Blob([
-          head,
-          raw.slice(end, end + n * fields * 4),
-        ]).arrayBuffer(),
-      );
-      const p = model.getAttribute("position"),
-        dc = model.getAttribute("dc"),
-        points = [],
-        colors = [];
-      const view = new T.Matrix4()
-        .fromArray(path.frames[0].cameraToWorld)
-        .invert();
-      for (let i = 0; i < p.count; i++) {
-        const x = new T.Vector3().fromBufferAttribute(p, i).applyMatrix4(view);
-        if (x.z >= 0) continue;
-        const z = -x.z;
-        x.multiplyScalar(1.46 / z);
-        x.z = 0.35 - Math.min(1, z / 24);
-        x.y -= 0.26;
-        if (x.length() > 0.94) continue;
-        points.push(...x.toArray());
-        for (const a of [dc.getX(i), dc.getY(i), dc.getZ(i)])
-          colors.push(Math.pow(Math.max(0, 0.5 + 0.282 * a), 1.65));
-      }
-      model.dispose();
-      if (!alive) return;
-      const geometry = new T.BufferGeometry();
-      geometry.setAttribute(
-        "position",
-        new T.Float32BufferAttribute(points, 3),
-      );
-      geometry.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-      group.add(
-        new T.Points(
-          geometry,
-          new T.PointsMaterial({
-            size: 0.034,
-            vertexColors: true,
-            transparent: true,
-            opacity: 0.91,
-          }),
-        ),
-      );
-    })().catch(() => {});
-  else
     for (let j = -2; j <= 2; j++)
       for (let i = 0; i < 3; i++) {
         const a = object(
@@ -248,7 +169,6 @@ export function mount(canvas: HTMLCanvasElement, id?: string) {
     r.render(scene, camera);
   });
   return () => {
-    alive = false;
     r.setAnimationLoop(null);
     observer.disconnect();
     group.traverse((o) => {
