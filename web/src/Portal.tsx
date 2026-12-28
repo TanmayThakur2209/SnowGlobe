@@ -707,11 +707,6 @@ export default function Portal() {
                   )}
                 </>
               )}
-              {hosted && m.items.length > 0 && (
-                <p className="notice" role="status">
-                  GPU reconstruction is unavailable while the AWS GPU quota is 0 vCPUs. Your uploads are saved. No job has been submitted.
-                </p>
-              )}
             </>
           )
         ) : (

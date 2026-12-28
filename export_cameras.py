@@ -33,6 +33,6 @@ def export(root, target):
 if __name__ == '__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('root',type=Path,nargs='?',default=Path('example/brush'))
-    parser.add_argument('target',type=Path,nargs='?',default=Path('madrid-cameras.json'))
+    parser.add_argument('target',type=Path,nargs='?',default=Path('cameras.json'))
     args=parser.parse_args()
     export(args.root,args.target)

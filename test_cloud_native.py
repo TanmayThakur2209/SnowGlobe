@@ -61,6 +61,19 @@ def test_cloud_owner_upload_intake_and_gpu_gate(monkeypatch):
         assert json.loads(organizer.route(event("/api/org/api/memories"))["body"])[0]["id"] == mid
         assert organizer.handler(event(f"/api/org/api/memories/{mid}", owner="organizer-b"), None)["statusCode"] == 403
 
+        from infra import guest
+        invite = organizer.route(event(f"/api/org/api/memories/{mid}/links/add", "POST", {}))
+        token = json.loads(invite["body"])["token"]
+        guest_event = {"rawPath": f"/api/memories/{mid}/invite", "headers": {"authorization": f"Bearer {token}"},
+                       "requestContext": {"http": {"method": "GET"}}}
+        opened = guest.handler(guest_event, None)
+        assert opened["statusCode"] == 200
+        assert json.loads(opened["body"])["name"] == "Community evening"
+        revoke = event(f"/api/org/api/memories/{mid}/links/add", "POST", {})
+        revoke["queryStringParameters"] = {"hours": "0"}
+        organizer.route(revoke)
+        assert guest.handler(guest_event, None)["statusCode"] == 403
+
         ticket_response = organizer.route(event(f"/api/org/api/memories/{mid}/ticket", "POST",
                                                 {"name": "phone.jpg", "author": "Guest", "size": 5}))
         ticket = json.loads(ticket_response["body"])

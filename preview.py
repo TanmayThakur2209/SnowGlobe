@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import numpy as np
 
-def export(scene, out, madrid=False):
+def export(scene, out):
     root=Path(out)
     report=json.loads((root/'geometry.json').read_text())
     points=list(scene.points3D.values())
@@ -14,7 +14,7 @@ def export(scene, out, madrid=False):
     center=np.median(xyz,axis=0)
     scale=np.percentile(np.linalg.norm(xyz-center,axis=1),88)
     xyz=(xyz-center)/scale
-    data=dict(madrid=madrid, n=report['input_frames'], error=report['mean_reprojection_error_px'],
+    data=dict(n=report['input_frames'], error=report['mean_reprojection_error_px'],
         points=[[*v.round(5).tolist(),*p.color.tolist()] for v,p in zip(xyz,points)],
         frames=[dict(pos=((rot@im.projection_center()-center)/scale).round(5).tolist(),
                      rot=(im.cam_from_world().rotation.matrix()@rot.T).round(6).flatten().tolist(),

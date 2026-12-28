@@ -8,7 +8,6 @@ SnowGlobe lets an organizer collect videos and photos through expiring invitatio
 
 ## What works today
 
-The Windows pipeline uses FFmpeg, OpenCV, PyCOLMAP and Brush on a local RTX 4050. Spark renders the result in Three.js. A controlled Madrid test recovered a 1.25-second offset between excerpts from one walk. In another local study, adding a third video increased registration from 30 to 44 views. A 6,000-step run produced 8,611 splats and improved mean training-view PSNR by 2.88 dB compared with Preview. The models used different training settings and the longer run included cooling pauses. The second study captured a screen playing a performance. No rights to publish those files are recorded. Keep the visual demonstration limited to cleared material.
 
 ## AWS implementation and evidence
 
@@ -18,7 +17,6 @@ The SAM template defines API Gateway, Lambda, DynamoDB, SQS, a dead-letter queue
 
 ## Credits and disclosure
 
-The Madrid demo derives from [POPtravel's Christmas lights walk](https://commons.wikimedia.org/wiki/File:Walking_in_MADRID_-_Spain_-_Christmas_Lights_-_4K_60fps_(UHD).webm), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Changes include clips, resizing, undistortion, estimated poses and Gaussian reconstruction. See [attribution](README.md#attribution). OpenAI ChatGPT and Codex assisted with design, implementation, testing, debugging and documentation.
 
 ## Release gate
 

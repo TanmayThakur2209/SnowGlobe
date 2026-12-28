@@ -112,7 +112,7 @@ def route(event):
     if method == "GET" and action == "invite":
         return reply(
             200,
-            {k: link[k] for k in ("name", "stage", "status", "credits")}
+            {k: link.get(k, "") for k in ("name", "stage", "status", "credits")}
             | {"cloud": True},
         )
     bucket = os.environ["BUCKET"]

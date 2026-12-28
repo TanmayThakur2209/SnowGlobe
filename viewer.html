@@ -26,13 +26,12 @@ footer{border-top:1px solid #263546;border-bottom:0;flex-wrap:wrap}a{color:#abdd
 <div class="line"><button id="play">Play</button><input id="track" type="range" min="0" value="0" aria-label="Registered frame"></div>
 <p id="desc">Use Camera view to compare the reconstructed points with each source frame.</p>
 <div class="stat line">Registered frames<b id="reg"></b></div><div class="stat line">3D points<b id="points"></b></div><div class="stat line">Mean reprojection error<b id="err"></b></div></aside></main>
-<footer><span>Local preview · Geometry before Gaussian training</span><span id="credit" hidden>Adapted from <a href="https://commons.wikimedia.org/wiki/File:Walking_in_MADRID_-_Spain_-_Christmas_Lights_-_4K_60fps_(UHD).webm">POPtravel’s Madrid Christmas Lights walk</a> · <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a></span></footer>
+<footer><span>Local preview ? Geometry before Gaussian training</span></footer>
 <script>
 const D=/*SCENE*/null, $=id=>document.getElementById(id), c=document.querySelector('canvas'), ctx=c.getContext('2d');
 const f=D.frames, slider=$('track'), pts=D.points;
-$('title').textContent=D.madrid?'Madrid in December':'Your capture';$('credit').hidden=!D.madrid;
+$('title').textContent='Your capture';
 $('reg').textContent=f.length+' / '+D.n;$('points').textContent=pts.length.toLocaleString('en-US');$('err').textContent=D.error+' px';slider.max=f.length-1;
-if(D.madrid)$('desc').textContent='One continuous walk under the Christmas lights. Switch to Camera view to follow the path through the points.';
 for(const p of pts)p.col='rgb('+p.slice(3).map(x=>Math.min(255,Math.round(52+x*1.75))).join(',')+')';
 let yaw=-.68,pitch=.32,zoom=1,locked=false,drag=null,timer=null;
 function draw(){

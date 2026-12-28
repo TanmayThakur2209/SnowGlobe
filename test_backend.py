@@ -149,19 +149,6 @@ def test_sync():
     )
 
 
-def test_map():
-    root = Path("example/brush")
-    if not root.exists():
-        pytest.skip("Optional Madrid data")
-    m = coverage.pc.Reconstruction(root / "sparse")
-    items = [{"id": "x", "kind": "video"}]
-    stats = coverage.analyze(
-        m, {im.name: {"source": "x"} for im in m.images.values()}, items
-    )
-    assert stats["registered"] == 51 and 0 < stats["strong"] < stats["observed"]
-    assert stats["points"] == items[0]["landmarks"] and stats["advice"]
-
-
 def test_private_storage(session, monkeypatch, tmp_path):
     from moto import mock_aws
 
